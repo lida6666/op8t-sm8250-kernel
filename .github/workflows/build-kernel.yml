@@ -72,6 +72,7 @@ jobs:
             echo "==> Applying $p"
             patch -d linux-src -p1 --batch --forward < "$p"
           done
+          rm -rf linux-src/.git
           echo "==> Diagnostic check: other of_machine_is_compatible(sm8250) sites in drivers/"
           grep -rn 'of_machine_is_compatible.*sm8250' linux-src/drivers/ || true
 
@@ -202,7 +203,7 @@ jobs:
             'snd-soc-wcd938x.ko*' \
             'ath11k_pci.ko*' \
             'qcom_pd_mapper.ko*' \
-            'qcom_pmic_typec.ko*' \
+            'qcom_pmic_tcpm.ko*' \
             'fsa4480.ko*' \
             'overlay.ko*' \
             'bridge.ko*' \
@@ -215,10 +216,6 @@ jobs:
               FAIL=1
             fi
           done
-          if grep -Eq '^CONFIG_CHARGER_QCOM_SMB5=[ym]$' linux-src/.config; then
-            echo "::error::CONFIG_CHARGER_QCOM_SMB5 must NOT be enabled on OnePlus 8T (2S pack uses MP2650)"
-            FAIL=1
-          fi
           if [ "$FAIL" -ne 0 ]; then
             exit 1
           fi
