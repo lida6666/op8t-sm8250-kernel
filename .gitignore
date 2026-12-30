@@ -1,0 +1,9 @@
+linux-src/
+mod_stage/
+release/
+out_dtb/
+*.img
+*.tar.gz
+__pycache__/
+*.pyc
+assets/oplus-dtbo-labels.armbian.txt

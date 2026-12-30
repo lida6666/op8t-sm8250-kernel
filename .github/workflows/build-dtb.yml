@@ -1,0 +1,101 @@
+name: Build OnePlus 8T Kebab DTB
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_ref:
+        description: "Linux stable branch or tag to build DTB from"
+        required: true
+        default: "linux-7.3.y"
+        type: string
+      kernel_repo:
+        description: "Git repository URL for the Linux kernel source"
+        required: true
+        default: "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git"
+        type: string
+
+jobs:
+  build-dtb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout builder repository
+        uses: actions/checkout@v4
+
+      - name: Install DTB build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            gcc-aarch64-linux-gnu \
+            device-tree-compiler \
+            bc \
+            bison \
+            flex \
+            make \
+            patch \
+            python3
+
+      - name: Shallow clone Linux kernel source
+        env:
+          KERNEL_REF: ${{ inputs.kernel_ref || 'linux-7.3.y' }}
+          KERNEL_REPO: ${{ inputs.kernel_repo || 'https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git' }}
+        run: |
+          echo "Cloning ${KERNEL_REPO} @ ${KERNEL_REF} ..."
+          git clone --depth 1 --branch "${KERNEL_REF}" "${KERNEL_REPO}" linux-src
+
+      - name: Apply OnePlus 8T patches
+        run: |
+          for p in patches/*.patch; do
+            echo "==> Applying $p"
+            patch -d linux-src -p1 --batch --forward < "$p"
+          done
+
+      - name: Build sm8250-oneplus-kebab.dtb
+        run: |
+          make -C linux-src ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig
+          make -C linux-src -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- qcom/sm8250-oneplus-kebab.dtb
+
+      - name: Patch /oplus-sink and verify compiled DTBs with dtc
+        run: |
+          mkdir -p out_dtb
+          cp linux-src/arch/arm64/boot/dts/qcom/sm8250-oneplus-kebab.dtb out_dtb/sm8250-oneplus-kebab.dtb
+          python3 scripts/pack_bootimg.py \
+            --dtb out_dtb/sm8250-oneplus-kebab.dtb \
+            --labels assets/oplus-dtbo-labels.txt \
+            --patch-dtb-only out_dtb/sm8250-oneplus-kebab-oplus.dtb
+          dtc -q -I dtb -O dts -o out_dtb/sm8250-oneplus-kebab-oplus.dts out_dtb/sm8250-oneplus-kebab-oplus.dtb
+
+          FAIL=0
+          for needle in \
+            'samsung,amb655x' \
+            'syna,s3908' \
+            'qcom,qca6390-pmu' \
+            'mps,mp2650-otg' \
+            'nxp,tfa9874' \
+            'ti,bq28z610' \
+            'oplus-sink' \
+            '__symbols__' \
+            'oneplus,kebab'; do
+            if ! grep -Fq "$needle" out_dtb/sm8250-oneplus-kebab-oplus.dts; then
+              echo "::error::Missing expected string in decompiled DTS: ${needle}"
+              FAIL=1
+            fi
+          done
+          if [ "$FAIL" -ne 0 ]; then
+            exit 1
+          fi
+
+          (
+            cd out_dtb
+            sha256sum * > SHA256SUMS.txt
+          )
+          ls -lh out_dtb/
+          cat out_dtb/SHA256SUMS.txt
+
+      - name: Upload DTB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: op8t-kebab-dtb
+          path: out_dtb/
+          retention-days: 30

@@ -1,0 +1,62 @@
+From: op8t-sm8250-kernel <op8t@local>
+Subject: [PATCH] soc: qcom, cpufreq: match the downstream "qcom,kona" root compatible
+
+When booted directly via the stock OnePlus 8T ABL (Android Boot Header v2),
+the bootloader applies the stock dtbo_a overlay to the DTB and rewrites the
+root compatible to "qcom,kona-mtp", "qcom,kona", "qcom,mtp". Matches on
+"qcom,sm8250" therefore fail:
+
+- ubwc_config finds no entry and Adreno 650 GPU fails to probe.
+- qcom_pd_mapper finds no entry and ADSP/CDSP receive no PD map.
+- cpufreq-dt-platdev misses its blocklist entry and registers cpufreq-dt
+  alongside qcom-cpufreq-hw (-17).
+
+Map "qcom,kona" to the SM8250 entries for Linux 7.3 (using &ubwc_4_0_hbb16
+in ubwc_config.c).
+
+Based on Armbian sm8250-6.18 0095 by matsta10.
+---
+ drivers/cpufreq/cpufreq-dt-platdev.c | 2 ++
+ drivers/soc/qcom/qcom_pd_mapper.c    | 2 ++
+ drivers/soc/qcom/ubwc_config.c       | 2 ++
+ 3 files changed, 6 insertions(+)
+
+diff --git a/drivers/cpufreq/cpufreq-dt-platdev.c b/drivers/cpufreq/cpufreq-dt-platdev.c
+--- a/drivers/cpufreq/cpufreq-dt-platdev.c
++++ b/drivers/cpufreq/cpufreq-dt-platdev.c
+@@ -182,7 +182,9 @@ static const struct of_device_id blocklist[] __initconst = {
+ 	{ .compatible = "qcom,sm7225", },
+ 	{ .compatible = "qcom,sm7325", },
+ 	{ .compatible = "qcom,sm8150", },
+ 	{ .compatible = "qcom,sm8250", },
++	/* OnePlus/OPPO bootloaders apply a stock dtbo that sets this root compatible */
++	{ .compatible = "qcom,kona", },
+ 	{ .compatible = "qcom,sm8350", },
+ 	{ .compatible = "qcom,sm8450", },
+ 	{ .compatible = "qcom,sm8550", },
+diff --git a/drivers/soc/qcom/qcom_pd_mapper.c b/drivers/soc/qcom/qcom_pd_mapper.c
+--- a/drivers/soc/qcom/qcom_pd_mapper.c
++++ b/drivers/soc/qcom/qcom_pd_mapper.c
+@@ -657,7 +657,9 @@ static const struct of_device_id qcom_pdm_domains[] __maybe_unused = {
+ 	{ .compatible = "qcom,sm7225", .data = sm6350_domains, },
+ 	{ .compatible = "qcom,sm7325", .data = sc7280_domains, },
+ 	{ .compatible = "qcom,sm8150", .data = sm8150_domains, },
+ 	{ .compatible = "qcom,sm8250", .data = sm8250_domains, },
++	/* OnePlus/OPPO bootloaders apply a stock dtbo that sets this root compatible */
++	{ .compatible = "qcom,kona", .data = sm8250_domains, },
+ 	{ .compatible = "qcom,sm8350", .data = sm8350_domains, },
+ 	{ .compatible = "qcom,sm8450", .data = sm8350_domains, },
+ 	{ .compatible = "qcom,sm8550", .data = sm8550_domains, },
+diff --git a/drivers/soc/qcom/ubwc_config.c b/drivers/soc/qcom/ubwc_config.c
+--- a/drivers/soc/qcom/ubwc_config.c
++++ b/drivers/soc/qcom/ubwc_config.c
+@@ -158,7 +158,9 @@ static const struct of_device_id qcom_ubwc_configs[] __maybe_unused = {
+ 	{ .compatible = "qcom,sm7225", .data = &ubwc_2_0_hbb14, },
+ 	{ .compatible = "qcom,sm7325", .data = &ubwc_3_1_hbb14, },
+ 	{ .compatible = "qcom,sm8150", .data = &ubwc_3_0_hbb15, },
+ 	{ .compatible = "qcom,sm8250", .data = &ubwc_4_0_hbb16, },
++	/* OnePlus/OPPO bootloaders apply a stock dtbo that sets this root compatible */
++	{ .compatible = "qcom,kona", .data = &ubwc_4_0_hbb16, },
+ 	{ .compatible = "qcom,sm8350", .data = &ubwc_4_0_hbb16, },
+ 	{ .compatible = "qcom,sm8450", .data = &ubwc_4_0_hbb16, },
+ 	{ .compatible = "qcom,sm8550", .data = &ubwc_4_0_hbb16, },

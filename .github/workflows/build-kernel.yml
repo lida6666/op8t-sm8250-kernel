@@ -1,0 +1,265 @@
+name: Build OnePlus 8T SM8250 Kernel
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      kernel_ref:
+        description: "Linux stable branch or tag to build"
+        required: true
+        default: "linux-7.3.y"
+        type: string
+      kernel_repo:
+        description: "Git repository URL for the Linux kernel source"
+        required: true
+        default: "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git"
+        type: string
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout builder repository
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            gcc-aarch64-linux-gnu \
+            binutils-aarch64-linux-gnu \
+            device-tree-compiler \
+            bc \
+            bison \
+            flex \
+            libssl-dev \
+            libelf-dev \
+            libncurses-dev \
+            kmod \
+            zstd \
+            cpio \
+            rsync \
+            python3 \
+            xz-utils \
+            lz4 \
+            patch
+          aarch64-linux-gnu-gcc --version
+          aarch64-linux-gnu-ld --version
+          dtc --version
+
+      - name: Shallow clone Linux kernel source
+        env:
+          KERNEL_REF: ${{ inputs.kernel_ref || 'linux-7.3.y' }}
+          KERNEL_REPO: ${{ inputs.kernel_repo || 'https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git' }}
+        run: |
+          echo "Cloning ${KERNEL_REPO} @ ${KERNEL_REF} ..."
+          git clone --depth 1 --branch "${KERNEL_REF}" "${KERNEL_REPO}" linux-src
+          touch linux-src/.scmversion
+          head -n 10 linux-src/Makefile
+
+      - name: Apply OnePlus 8T patches
+        run: |
+          for p in patches/*.patch; do
+            echo "==> Applying $p"
+            patch -d linux-src -p1 --batch --forward < "$p"
+          done
+          echo "==> Diagnostic check: other of_machine_is_compatible(sm8250) sites in drivers/"
+          grep -rn 'of_machine_is_compatible.*sm8250' linux-src/drivers/ || true
+
+      - name: Configure kernel and verify mandatory options
+        run: |
+          cp config/base-6.18-sm8250.config linux-src/.config
+          (
+            cd linux-src
+            ./scripts/kconfig/merge_config.sh -m .config ../config/upgrade-7.3.fragment
+            make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          )
+
+          check_cfg() {
+            local pattern="$1"
+            if ! grep -Eq "^${pattern}$" linux-src/.config; then
+              echo "::error::Missing required config entry matching: ${pattern}"
+              local key
+              key="$(echo "${pattern}" | sed 's/=.*//; s/^# //; s/ is not set$//')"
+              grep -E "^(# )?${key}(=| )" linux-src/.config || true
+              return 1
+            fi
+          }
+
+          FAIL=0
+          for pat in \
+            'CONFIG_DRM_MSM=m' \
+            'CONFIG_DRM_MSM_KMS=y' \
+            'CONFIG_DRM_MSM_DPU=y' \
+            'CONFIG_DRM_MSM_DSI=y' \
+            'CONFIG_DRM_MSM_DSI_7NM_PHY=y' \
+            'CONFIG_DRM_PANEL_SAMSUNG_AMB655X=m' \
+            'CONFIG_SM_DISPCC_8250=y' \
+            'CONFIG_SM_GPUCC_8250=y' \
+            'CONFIG_DEVFREQ_THERMAL=y' \
+            'CONFIG_TOUCHSCREEN_SYNAPTICS_TCM_ONCELL=m' \
+            'CONFIG_INPUT_AW8697=m' \
+            'CONFIG_BATTERY_BQ27XXX=y' \
+            'CONFIG_BATTERY_BQ27XXX_I2C=y' \
+            '# CONFIG_CHARGER_QCOM_SMB5 is not set' \
+            'CONFIG_REGULATOR_MP2650_OTG=m' \
+            'CONFIG_TYPEC=y' \
+            'CONFIG_TYPEC_QCOM_PMIC=m' \
+            'CONFIG_TYPEC_MUX_FSA4480=m' \
+            'CONFIG_TYPEC_DP_ALTMODE=m' \
+            'CONFIG_USB_ROLE_SWITCH=y' \
+            'CONFIG_POWER_RESET_QCOM_PON=m' \
+            'CONFIG_POWER_SEQUENCING_QCOM_WCN=y' \
+            'CONFIG_PCI_PWRCTRL_PWRSEQ=y' \
+            'CONFIG_ATH11K=m' \
+            'CONFIG_ATH11K_PCI=m' \
+            'CONFIG_BT_QCA=m' \
+            'CONFIG_BT_HCIUART=m' \
+            'CONFIG_BT_HCIUART_QCA=y' \
+            'CONFIG_QCOM_PD_MAPPER=m' \
+            'CONFIG_QCOM_Q6V5_PAS=m' \
+            'CONFIG_VIDEO_QCOM_VENUS=m' \
+            'CONFIG_QCOM_APR=y' \
+            'CONFIG_SND_SOC_QCOM=y' \
+            'CONFIG_SND_SOC_QDSP6=y' \
+            'CONFIG_SND_SOC_SM8250=m' \
+            'CONFIG_SND_SOC_TFA987X=m' \
+            'CONFIG_SND_SOC_WCD938X=m' \
+            'CONFIG_SND_SOC_WCD938X_SDW=m' \
+            'CONFIG_SND_SOC_LPASS_RX_MACRO=m' \
+            'CONFIG_SND_SOC_LPASS_TX_MACRO=m' \
+            'CONFIG_SND_SOC_LPASS_VA_MACRO=y' \
+            'CONFIG_SOUNDWIRE=y' \
+            'CONFIG_SOUNDWIRE_QCOM=y' \
+            'CONFIG_SCSI_UFS_QCOM=y' \
+            'CONFIG_EXT4_FS=y' \
+            'CONFIG_USB_GADGET=y' \
+            'CONFIG_USB_CONFIGFS=y' \
+            'CONFIG_USB_F_NCM=y' \
+            'CONFIG_USB_F_RNDIS=y' \
+            'CONFIG_PSTORE=y' \
+            'CONFIG_PSTORE_RAM=y' \
+            'CONFIG_IKCONFIG=y' \
+            'CONFIG_IKCONFIG_PROC=y' \
+            'CONFIG_CGROUPS=y' \
+            'CONFIG_NAMESPACES=y' \
+            'CONFIG_MEMCG=y' \
+            'CONFIG_KVM=y' \
+            'CONFIG_OVERLAY_FS=[ym]' \
+            'CONFIG_BRIDGE=[ym]' \
+            'CONFIG_VETH=[ym]' \
+            'CONFIG_NF_TABLES=[ym]'; do
+            if ! check_cfg "$pat"; then
+              FAIL=1
+            fi
+          done
+          if [ "$FAIL" -ne 0 ]; then
+            exit 1
+          fi
+
+          KVER="$(make -C linux-src -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- kernelrelease)"
+          echo "Resolved KVER=${KVER}"
+          echo "KVER=${KVER}" >> "$GITHUB_ENV"
+
+      - name: Build kernel Image.gz, kebab DTB, and modules
+        run: |
+          make -C linux-src -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            Image.gz qcom/sm8250-oneplus-kebab.dtb modules
+
+      - name: Stage and package kernel modules
+        run: |
+          mkdir -p mod_stage release
+          make -C linux-src ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            INSTALL_MOD_PATH="${GITHUB_WORKSPACE}/mod_stage" \
+            INSTALL_MOD_STRIP=1 \
+            modules_install
+          rm -f "${GITHUB_WORKSPACE}/mod_stage/lib/modules/${KVER}/build" \
+                "${GITHUB_WORKSPACE}/mod_stage/lib/modules/${KVER}/source"
+          depmod -b "${GITHUB_WORKSPACE}/mod_stage" "${KVER}"
+
+          MODDIR="${GITHUB_WORKSPACE}/mod_stage/lib/modules/${KVER}"
+          FAIL=0
+          for modpat in \
+            'msm.ko*' \
+            'panel-samsung-amb655x.ko*' \
+            'synaptics_tcm_oncell.ko*' \
+            'aw8697.ko*' \
+            'mp2650-otg-regulator.ko*' \
+            'snd-soc-tfa987x.ko*' \
+            'snd-soc-sm8250.ko*' \
+            'snd-soc-wcd938x.ko*' \
+            'ath11k_pci.ko*' \
+            'qcom_pd_mapper.ko*' \
+            'qcom_pmic_typec.ko*' \
+            'fsa4480.ko*' \
+            'overlay.ko*' \
+            'bridge.ko*' \
+            'veth.ko*' \
+            'nf_tables.ko*'; do
+            altpat="${modpat//_/-}"
+            altpat2="${modpat//-/_}"
+            if ! find "$MODDIR" \( -name "$modpat" -o -name "$altpat" -o -name "$altpat2" \) | grep -q .; then
+              echo "::error::Missing critical kernel module matching: ${modpat}"
+              FAIL=1
+            fi
+          done
+          if [ "$FAIL" -ne 0 ]; then
+            exit 1
+          fi
+
+          tar --numeric-owner --owner=0 --group=0 \
+            -czf "release/modules-${KVER}.tar.gz" \
+            -C mod_stage "lib/modules/${KVER}"
+
+      - name: Patch DTB, smoke-test pack_bootimg.py, and assemble release files
+        run: |
+          cp linux-src/arch/arm64/boot/Image.gz release/Image.gz
+          cp linux-src/arch/arm64/boot/dts/qcom/sm8250-oneplus-kebab.dtb release/sm8250-oneplus-kebab.dtb
+          cp linux-src/.config "release/config-${KVER}"
+          cp assets/oplus-dtbo-labels.txt release/oplus-dtbo-labels.txt
+          mkdir -p release/ucm2
+          cp assets/ucm2/* release/ucm2/
+          cp scripts/pack_bootimg.py release/pack_bootimg.py
+          cp scripts/install-on-phone.sh release/install-on-phone.sh
+          chmod +x release/pack_bootimg.py release/install-on-phone.sh
+
+          python3 scripts/pack_bootimg.py \
+            --dtb release/sm8250-oneplus-kebab.dtb \
+            --labels release/oplus-dtbo-labels.txt \
+            --patch-dtb-only release/sm8250-oneplus-kebab-oplus.dtb
+
+          # Smoke-test Header v2 packing & verification with a tiny synthetic newc cpio initrd
+          mkdir -p /tmp/smoke_initrd
+          echo "smoke" > /tmp/smoke_initrd/init
+          (cd /tmp/smoke_initrd && find . | cpio -o -H newc --quiet | gzip -9 > /tmp/smoke_initrd.cpio.gz)
+          python3 scripts/pack_bootimg.py \
+            --kernel release/Image.gz \
+            --ramdisk /tmp/smoke_initrd.cpio.gz \
+            --dtb release/sm8250-oneplus-kebab.dtb \
+            --labels release/oplus-dtbo-labels.txt \
+            --output /tmp/boot-smoketest.img \
+            --verify
+          rm -rf /tmp/smoke_initrd /tmp/smoke_initrd.cpio.gz /tmp/boot-smoketest.img
+
+          (
+            cd release
+            find . -type f ! -name SHA256SUMS.txt | sort | xargs sha256sum > SHA256SUMS.txt
+          )
+          ls -lhR release/
+          cat release/SHA256SUMS.txt
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: op8t-kernel-${{ env.KVER }}
+          path: release/
+          retention-days: 30
