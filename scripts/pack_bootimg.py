@@ -26,7 +26,7 @@ OS_VERSION = 0
 MAX_BOOTIMG_SIZE = 96 * 1024 * 1024  # boot_a / boot_b partition size on OnePlus 8T
 
 HEADER_V0_FMT = "<8s10I16s512s32s1024s"
-HEADER_V2_TAIL_FMT = "<IQIQQ"  # rec_dtbo_size, rec_dtbo_offset, header_size, dtb_size, dtb_addr
+HEADER_V2_TAIL_FMT = "<IQIIQ"  # rec_dtbo_size, rec_dtbo_offset, header_size, dtb_size, dtb_addr
 FDT_MAGIC = b"\xd0\x0d\xfe\xed"
 
 DEFAULT_CMDLINE = (
